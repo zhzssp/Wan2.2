@@ -102,7 +102,7 @@ x_{\sigma_{\mathrm{next}}}=x_\sigma+(\sigma_{\mathrm{next}}-\sigma)\,v
 v=v_{\mathrm{uncond}}+s\,(v_{\mathrm{cond}}-v_{\mathrm{uncond}})
 \]
 
-TI2V 的 \(s\) 是标量 `sample_guide_scale=5`。代码写成 `noise_pred = noise_pred_uncond + guide_scale * (noise_pred_cond - noise_pred_uncond)`。
+TI2V 的 \(s\) 是标量 `sample_guide_scale=5`。代码写成 `noise_pred = noise_pred_uncond + guide_scale * (noise_pred_cond - noise_pred_uncond)`。正负向文本如何编码、两次前向共享哪些张量、A14B 如何把 \(s\) 分成两档，见 [Wan2.2 中的 Classifier-Free Guidance](wan22_cfg.md)。
 
 5. `sample_scheduler.step(noise_pred, t, latents)` 完成第 3 节的换算和积分，返回下一步 latent。
 

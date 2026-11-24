@@ -16,13 +16,15 @@ TI2V-5B 在本仓库中是一条 **单进程/一组进程 + 单次请求** 的�
 - VAE 使用 `wan/modules/vae2_2.py` 的 `Wan2_2_VAE`，压缩步长是时间 4、空间 16（`vae_stride = (4, 16, 16)`），latent 通道 `z_dim = 48`。
 - 权重用 `WanModel.from_pretrained(checkpoint_dir)` 从检查点根目录加载，不进子目录。
 
-仓库里没有常驻服务、请求队列、Slurm 脚本，也没有 SME / ARM 后端。两条线共用同一套算子和同一段 50 步循环。真正随卡数改变的是权重放在哪、序列切不切：单卡用 CPU offload 与 bfloat16，8 卡用 FSDP（切参数）和一维 Ulysses（切序列）。精度停在 bf16 的 GEMM 和 FlashAttention；50 步里条件前向和无条件前向都不跳过。可选的 prompt 改写只换送进 umT5 的正向字符串，不改变这 100 次前向，见 [TI2V-5B 的 Prompt 改写](ti2v_prompt_alignment.md)。算子和已接入的优化汇总见第 5.7 节。
+仓库里没有常驻服务、请求队列、Slurm 脚本，也没有 SME / ARM 后端。两条线共用同一套算子和同一段 50 步循环。真正随卡数改变的是权重放在哪、序列切不切：单卡用 CPU offload 与 bfloat16，8 卡用 FSDP（切参数）和一维 Ulysses（切序列）。精度停在 bf16 的 GEMM 和 FlashAttention；50 步里条件前向和无条件前向都不跳过。
+
+可选的 prompt 改写只换送进 umT5 的正向字符串，不改变这 100 次前向，见 [TI2V-5B 的 Prompt 改写](ti2v_prompt_alignment.md)。算子和已接入的优化汇总见第 5.7 节。
 
 多卡两项默认都关闭，共用同一个 NCCL 进程组，作用在同一次生成上，不增加采样步，也不把 batch 拆开。最小实现可以整段不走。切分粒度见 [TI2V-5B 推理侧并行方式](ti2v_5b_parallelism.md)。单卡这条线在 8×RTX 5090 上写出了 mp4，见第 6 节。8 卡去噪能在每卡十几 GiB 上跑完，rank 0 的 VAE 解码仍会把一张卡用满并 OOM，见第 7 节。
 
 ## 2. 仓库内的文件范围
 
-### 2.1 最小推理必须经过的代码
+### 2.1 代码路径
 
 | 角色 | 路径 | 在 TI2V 中做什么 |
 | --- | --- | --- |
@@ -82,7 +84,12 @@ modelscope download Wan-AI/Wan2.2-TI2V-5B --local_dir ./Wan2.2-TI2V-5B
 | `vae_checkpoint` | `Wan2.2_VAE.pth` | `Wan2_2_VAE` |
 | DiT | 检查点根目录（`from_pretrained(checkpoint_dir)`） | `WanModel` |
 
-这三份权重大约是：DiT 的三片 safetensors 合计 20.0 GB，T5 的 `models_t5_umt5-xxl-enc-bf16.pth` 为 11.4 GB，VAE 的 `Wan2.2_VAE.pth` 为 2.8 GB。第 6 节和第 7 节的显存数字用的就是这一组文件。DiT 的 `in_dim`、`out_dim`、`text_dim` 写在权重自带的模型配置里，由 `from_pretrained` 读入。仓库 Python 配置没有覆盖这三项。VAE 侧通道数在代码里固定为 `z_dim = 48`，umT5 隐藏维在 `umt5_xxl()` 里固定为 4096。权重里的 DiT 配置必须与这两处对齐。
+这三份权重大约是：
+- DiT 的三片 safetensors 合计 20.0 GB
+- T5 的 `models_t5_umt5-xxl-enc-bf16.pth` 为 11.4 GB
+- VAE 的 `Wan2.2_VAE.pth` 为 2.8 GB
+
+第 6 节和第 7 节的显存数字用的就是这一组文件。DiT 的 `in_dim`、`out_dim`、`text_dim` 写在权重自带的模型配置里，由 `from_pretrained` 读入。仓库 Python 配置没有覆盖这三项。VAE 侧通道数在代码里固定为 `z_dim = 48`，umT5 隐藏维在 `umt5_xxl()` 里固定为 4096。权重里的 DiT 配置必须与这两处对齐。
 
 `wan/configs/wan_ti2v_5B.py` 与 `shared_config.py` 中、迁移时需要钉死的超参：
 
@@ -208,7 +215,7 @@ DiT 内部还会把这段向量线性投到 3072，并在长度维补零到 512�
    - 把标量 `t` 铺到空间下采样后的网格 `[:, ::2, ::2]` 上，再补到 `seq_len`。文生视频下每个 token 的时间条件相同。
    - 条件前向：`model(latents, t, context, seq_len)`。
    - 无条件前向：同一 latent，换成负向 context。
-   - `noise_pred = uncond + guide_scale * (cond - uncond)`，`guide_scale = 5`。这个张量是速度 \(v\)，CFG 做在速度上。
+   - `noise_pred = uncond + guide_scale * (cond - uncond)`，`guide_scale = 5`。这个张量是速度 \(v\)，CFG 做在速度上。正负向字符串、两次前向的差别和 A14B 的两档系数见 [Wan2.2 中的 Classifier-Free Guidance](wan22_cfg.md)。
    - `scheduler.step` 用 \(x_0=x_\sigma-\sigma v\) 换成数据端点预测，再沿 σ 减小的方向积分一步。
 8. offload 时把 DiT 搬回 CPU，再在 rank 0 调用 `vae.decode`。
 
