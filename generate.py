@@ -17,6 +17,7 @@ from PIL import Image
 import wan
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, SUPPORTED_SIZES, WAN_CONFIGS
 from wan.distributed.util import init_distributed_group
+from wan.utils.device import synchronize
 from wan.utils.prompt_extend import DashScopePromptExpander, QwenPromptExpander
 from wan.utils.utils import merge_video_audio, save_video, str2bool
 
@@ -325,6 +326,10 @@ def generate(args):
         logging.info(
             f"offload_model is not specified, set to {args.offload_model}.")
     if world_size > 1:
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "Multi-process generation requires CUDA and NCCL. "
+                "Run a single process on this CPU machine.")
         torch.cuda.set_device(local_rank)
         dist.init_process_group(
             backend="nccl",
@@ -566,7 +571,7 @@ def generate(args):
                 merge_video_audio(video_path=args.save_file, audio_path="tts.wav")
     del video
 
-    torch.cuda.synchronize()
+    synchronize()
     if dist.is_initialized():
         dist.barrier()
         dist.destroy_process_group()

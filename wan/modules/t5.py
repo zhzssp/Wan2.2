@@ -2,11 +2,13 @@
 # Copyright 2024-2025 The Alibaba Wan Team Authors. All rights reserved.
 import logging
 import math
+import time
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ..utils.device import as_device
 from .tokenizers import HuggingfaceTokenizer
 
 __all__ = [
@@ -24,21 +26,35 @@ def fp16_clamp(x):
     return x
 
 
+def _is_meta(tensor):
+    return tensor is not None and tensor.device.type == "meta"
+
+
 def init_weights(m):
     if isinstance(m, T5LayerNorm):
+        if _is_meta(m.weight):
+            return
         nn.init.ones_(m.weight)
     elif isinstance(m, T5Model):
+        if _is_meta(m.token_embedding.weight):
+            return
         nn.init.normal_(m.token_embedding.weight, std=1.0)
     elif isinstance(m, T5FeedForward):
+        if _is_meta(m.fc1.weight):
+            return
         nn.init.normal_(m.gate[0].weight, std=m.dim**-0.5)
         nn.init.normal_(m.fc1.weight, std=m.dim**-0.5)
         nn.init.normal_(m.fc2.weight, std=m.dim_ffn**-0.5)
     elif isinstance(m, T5Attention):
+        if _is_meta(m.q.weight):
+            return
         nn.init.normal_(m.q.weight, std=(m.dim * m.dim_attn)**-0.5)
         nn.init.normal_(m.k.weight, std=m.dim**-0.5)
         nn.init.normal_(m.v.weight, std=m.dim**-0.5)
         nn.init.normal_(m.o.weight, std=(m.num_heads * m.dim_attn)**-0.5)
     elif isinstance(m, T5RelativeEmbedding):
+        if _is_meta(m.embedding.weight):
+            return
         nn.init.normal_(
             m.embedding.weight, std=(2 * m.num_buckets * m.num_heads)**-0.5)
 
@@ -419,6 +435,7 @@ def _t5(name,
         tokenizer_kwargs={},
         dtype=torch.float32,
         device='cpu',
+        checkpoint_path=None,
         **kwargs):
     # sanity check
     assert not (encoder_only and decoder_only)
@@ -437,12 +454,25 @@ def _t5(name,
     else:
         model_cls = T5Model
 
-    # init model
-    with torch.device(device):
-        model = model_cls(**kwargs)
-
-    # set device
-    model = model.to(dtype=dtype, device=device)
+    # A checkpoint replaces every parameter. Build on meta so Linear's
+    # reset_parameters and init_weights do not allocate the float32 model.
+    if checkpoint_path is not None:
+        with torch.device("meta"):
+            model = model_cls(**kwargs)
+        logging.info(f"loading {checkpoint_path}")
+        started = time.perf_counter()
+        state = torch.load(checkpoint_path, map_location="cpu")
+        model.load_state_dict(state, assign=True)
+        del state
+        target = device if isinstance(device, torch.device) else torch.device(device)
+        current = next(model.parameters())
+        if current.dtype != dtype or current.device != target:
+            model.to(dtype=dtype, device=target)
+        logging.info(f"T5_LOAD_S {time.perf_counter() - started:.2f}")
+    else:
+        with torch.device(device):
+            model = model_cls(**kwargs)
+        model.to(dtype=dtype, device=device)
 
     # init tokenizer
     if return_tokenizer:
@@ -475,14 +505,14 @@ class T5EncoderModel:
         self,
         text_len,
         dtype=torch.bfloat16,
-        device=torch.cuda.current_device(),
+        device=None,
         checkpoint_path=None,
         tokenizer_path=None,
         shard_fn=None,
     ):
         self.text_len = text_len
         self.dtype = dtype
-        self.device = device
+        self.device = as_device(device)
         self.checkpoint_path = checkpoint_path
         self.tokenizer_path = tokenizer_path
 
@@ -491,9 +521,9 @@ class T5EncoderModel:
             encoder_only=True,
             return_tokenizer=False,
             dtype=dtype,
-            device=device).eval().requires_grad_(False)
-        logging.info(f'loading {checkpoint_path}')
-        model.load_state_dict(torch.load(checkpoint_path, map_location='cpu'))
+            device=self.device,
+            checkpoint_path=checkpoint_path,
+        ).eval().requires_grad_(False)
         self.model = model
         if shard_fn is not None:
             self.model = shard_fn(self.model, sync_module_states=False)

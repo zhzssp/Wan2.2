@@ -1,0 +1,12 @@
+---
+description: Edit Wan2.2 locally, sync those files to the Shenzhen supercomputer, and push the lineshine branch
+alwaysApply: true
+---
+
+# Wan2.2 同步
+
+只改本仓库 `Wan2.2`。不要改 `wan-src`。
+
+深超副本：`sibowen@lineshine:~/zhenghao/Wan2.2`。深超不能上网，不要在那里 `git push` 或 `git pull`。连不上 `lineshine` 时先接通天融信 TopSAP。
+
+改完后用 `scp` 把变更文件传到深超的同一相对路径。不要同步 `outputs/`、权重、虚拟环境和 `__pycache__`。然后在本地提交并 `git push origin lineshine`。深超上成片的 `git status` 多半是 CRLF，以本地 `git diff` 为准。
