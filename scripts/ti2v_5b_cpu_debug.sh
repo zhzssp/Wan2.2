@@ -9,7 +9,7 @@ export MKL_NUM_THREADS=32
 export OPENBLAS_NUM_THREADS=32
 export PYTHONUNBUFFERED=1
 
-source /home/share/sibowen/zhenghao/wan-ti2v-venv/bin/activate
+source /home/share/sibowen/zhenghao/venv/wan-ti2v-py39/bin/activate
 
 echo "START $(date -Is)"
 echo "HOST $(hostname)"

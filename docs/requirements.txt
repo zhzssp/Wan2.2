@@ -29,7 +29,7 @@
 #     --platform linux_aarch64 \
 #     --only-binary=:all:
 # 超算上安装：
-#   python3 -m venv "$HOME/wan-ti2v-venv"
+#   python3 -m venv "$HOME/zhenghao/venv/wan-ti2v-py39"
 #   python -m pip install --no-index --find-links wheels -r docs/requirements.txt
 
 --extra-index-url https://download.pytorch.org/whl/cpu
