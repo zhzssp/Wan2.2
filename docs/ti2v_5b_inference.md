@@ -86,7 +86,7 @@ modelscope download Wan-AI/Wan2.2-TI2V-5B --local_dir ./Wan2.2-TI2V-5B
 
 这三份权重大约是：
 - DiT 的三片 safetensors 合计 20.0 GB
-- T5 的 `models_t5_umt5-xxl-enc-bf16.pth` 为 11.4 GB
+- T5 的 `models_t5_umt5-xxl-enc-bf16.pth` 为 11.4 GB。鲲鹏 CPU 上跳过随机初始化、并在编码后卸出内存的做法见 [TI2V-5B 的 T5 在鲲鹏 CPU 上的加载与卸载](ti2v_5b_t5_cpu.md)
 - VAE 的 `Wan2.2_VAE.pth` 为 2.8 GB
 
 第 6 节和第 7 节的显存数字用的就是这一组文件。DiT 的 `in_dim`、`out_dim`、`text_dim` 写在权重自带的模型配置里，由 `from_pretrained` 读入。仓库 Python 配置没有覆盖这三项。VAE 侧通道数在代码里固定为 `z_dim = 48`，umT5 隐藏维在 `umt5_xxl()` 里固定为 4096。权重里的 DiT 配置必须与这两处对齐。
