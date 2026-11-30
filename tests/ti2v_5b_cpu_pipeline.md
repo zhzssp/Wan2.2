@@ -40,7 +40,7 @@ python generate.py \
 
 调度器计数：用户态 CPU 64287 秒，系统态 6950 秒，内存高水位 41134 MB。用户态时间约是墙上时间的 19 倍，平均大约 19 个核在算。
 
-这次测量时，编码之后还没有卸掉 T5。`_release_text_encoder()` 是这次跑完才加上的，所以 41 GB 的高水位里仍然有那 11.4 GB。卸载做法见 [TI2V-5B 的 T5 在鲲鹏 CPU 上的加载与卸载](../docs/ti2v_5b_t5_cpu.md)。
+这次测量时，编码之后还没有卸掉 T5。`_release_text_encoder()` 是这次跑完才加上的，所以 41 GB 的高水位里仍然有那 11.4 GB。卸载做法见 [TI2V-5B 的 T5 在鲲鹏 CPU 上的加载与卸载](../docs/problems/ti2v_5b_t5_cpu.md)。
 
 ## 同形状的分段计时
 
