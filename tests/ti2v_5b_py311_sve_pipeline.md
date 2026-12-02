@@ -83,3 +83,12 @@ imageio 读出的五帧都是 `(704, 1280, 3)`，没有一帧是全 0：
 | linear.head | 2 | 0.048 | 0.024 |
 
 全部 Linear 合计 921.6 秒，占这一步的 75.8%。其中 FFN 的 up 和 down 是 539.7 秒，占 44.4%。`flash_attention` 是 282.8 秒，占 23.3%；它走的是 SDPA，不经过 `sbgemm_`。RMSNorm 和 `rope_apply` 加起来不到 5 秒。
+
+上面这次去噪步用的是按行对标量收数的 `sbgemm_`。换成按 L2 打包的版本之后，单次 GEMM 的结果在作业 `2361983`（`cn12039`，32 线程，`OMP_PROC_BIND=close`）。入口是 `scripts/sbgemm_sve_selftest.sh`。自测通过。两条贴近 FFN 的形状：
+
+| 形状 | 耗时 | 吞吐 |
+| --- | --- | --- |
+| M=176，N=14336，K=3072 | 0.0720 秒 | 215 GFLOP/s |
+| M=256，N=3072，K=14336 | 0.1520 秒 | 148 GFLOP/s |
+
+分块和为什么不直接调用 `bf16_packed_gemm` 见 [KML sbgemm_ 把 bf16 GEMM 算成 NaN](../docs/problems/kml_sbgemm_bf16_nan.md)。整步 DiT 还没有用这个核重测。
