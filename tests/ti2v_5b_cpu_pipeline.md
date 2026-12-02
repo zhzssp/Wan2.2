@@ -54,3 +54,5 @@ python generate.py \
 DiT 输出 `[48, 2, 44, 80]`。VAE 输出 `[3, 5, 704, 1280]`，范围 `[-1, 1]`。latent 是 `[48, 2, 44, 80]`，序列长度 1760。DiT 热加载 8.9 秒；更早的冷加载（作业 `2315299`）是 47.4 秒。VAE 加载 3.1 秒。
 
 按分段速度，4 步去噪约 `4 × 2 × 85.3 = 682` 秒，加一次解码 368 秒，约 17.5 分钟。完整 pipeline 从 `Generating video` 到写盘用了 54 分 42 秒。分段计时里 T5 和 DiT 不同时留在内存里，完整流程当时三者同时驻留。
+
+同一条采样参数换到 `wan-ti2v-py311` 之后，KML 的 `sbgemm_` 把 bf16 GEMM 算成 NaN，成片全黑。换成 SVE `bfmmla` 实现后再跑的结果见 [TI2V-5B py311 上的 SVE sbgemm 测试](ti2v_5b_py311_sve_pipeline.md)。原因和替换方法见 [KML sbgemm_ 把 bf16 GEMM 算成 NaN](../docs/problems/kml_sbgemm_bf16_nan.md)。
