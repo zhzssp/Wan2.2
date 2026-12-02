@@ -127,8 +127,9 @@ def main():
     print(f"STEP_S {time.perf_counter() - step_started:.3f}", flush=True)
 
     exclusive = {}
-    for name in inclusive:
-        child_sum = sum(inclusive[child] for child in children[name])
+    names = list(inclusive)
+    for name in names:
+        child_sum = sum(inclusive[child] for child in children[name] if child in inclusive)
         exclusive[name] = max(0.0, inclusive[name] - child_sum)
 
     grouped = defaultdict(float)
