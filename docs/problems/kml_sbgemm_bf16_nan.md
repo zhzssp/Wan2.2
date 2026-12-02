@@ -69,6 +69,6 @@ void sbgemm_(
 | M=176，N=14336，K=3072 | FFN 上投影，M 取真实序列的十分之一 | 0.0720 秒 | 215 GFLOP/s |
 | M=256，N=3072，K=14336 | FFN 下投影，M 取 256 | 0.1520 秒 | 148 GFLOP/s |
 
-这是单次 GEMM，不是作业 `2361179` 的整步。整步还没有用这个核重测。`flash_attention` 仍然不走 `sbgemm_`。
+同一份 `scripts/time_dit_step.py` 在作业 `2362199` 上重跑了一次去噪步。整步从 1216.331 秒降到 325.301 秒，全部 Linear 从 921.6 秒降到 149.5 秒，FFN 的 up 和 down 从 539.7 秒降到 73.7 秒。对照表在 [TI2V-5B py311 上的 SVE sbgemm 测试](../../tests/ti2v_5b_py311_sve_pipeline.md)。SDPA 里的 bf16 矩阵乘也会进 `sbgemm_`，所以 `flash_attention` 从 282.8 秒降到 168.8 秒；这一项现在是整步里最大的一块。
 
 UniPC 缺 LAPACK 是另一件事。`scripts/ti2v_py311_generate.py` 里的 numpy 求解要留着，直到这份 torch 链上 LAPACK。它不是全黑的原因：T5 的 context 在进 DiT 之前就已经全是 NaN。

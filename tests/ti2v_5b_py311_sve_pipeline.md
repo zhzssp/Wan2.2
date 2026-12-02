@@ -91,4 +91,43 @@ imageio 读出的五帧都是 `(704, 1280, 3)`，没有一帧是全 0：
 | M=176，N=14336，K=3072 | 0.0720 秒 | 215 GFLOP/s |
 | M=256，N=3072，K=14336 | 0.1520 秒 | 148 GFLOP/s |
 
-分块和为什么不直接调用 `bf16_packed_gemm` 见 [KML sbgemm_ 把 bf16 GEMM 算成 NaN](../docs/problems/kml_sbgemm_bf16_nan.md)。整步 DiT 还没有用这个核重测。
+分块和为什么不直接调用 `bf16_packed_gemm` 见 [KML sbgemm_ 把 bf16 GEMM 算成 NaN](../docs/problems/kml_sbgemm_bf16_nan.md)。
+
+## 同一计时脚本，只换算子
+
+作业 `2362199`，节点 `cn12064`，21:00:20 到 21:07:03，状态 `SUCCEEDED`。脚本、虚拟环境、线程数、种子、latent 和两次 context 都与作业 `2361179` 相同，仍是 `scripts/time_dit_step.py` 加 `LD_PRELOAD=~/zhenghao/libsve_sbgemm.so`。这次库的日志是 `packed_nc=256 packed_kc=512`。两次输出都是 337920/337920 有限值。加载是 `DIT_LOAD_S 46.992`，比上次的 10.751 秒慢，节点也从 `cn12053` 换成了 `cn12064`。
+
+| 项目 | 旧核 `2361179` | 打包核 `2362199` | 倍数 |
+| --- | --- | --- | --- |
+| 整步 | 1216.331 秒 | 325.301 秒 | 3.74 |
+| 第一次前向 | 560.915 秒 | 150.916 秒 | 3.72 |
+| 第二次前向 | 655.408 秒 | 174.371 秒 | 3.76 |
+| 全部 Linear | 921.6 秒 | 149.5 秒 | 6.17 |
+| FFN up + down | 539.7 秒 | 73.7 秒 | 7.32 |
+| flash_attention | 282.783 秒 | 168.772 秒 | 1.68 |
+
+打包核的算子表：
+
+| 算子 | 调用次数 | 独占时间（秒） | 单次平均（秒） |
+| --- | --- | --- | --- |
+| flash_attention | 120 | 168.772 | 1.406 |
+| linear.ffn_down | 60 | 36.952 | 0.616 |
+| linear.ffn_up | 60 | 36.747 | 0.612 |
+| linear.self_o | 60 | 12.749 | 0.212 |
+| linear.cross_o | 60 | 12.589 | 0.210 |
+| linear.self_q | 60 | 8.796 | 0.147 |
+| linear.self_v | 60 | 8.724 | 0.145 |
+| linear.cross_q | 60 | 8.711 | 0.145 |
+| linear.self_k | 60 | 8.504 | 0.142 |
+| linear.cross_k | 60 | 7.518 | 0.125 |
+| linear.cross_v | 60 | 7.434 | 0.124 |
+| norm.rms | 240 | 1.632 | 0.007 |
+| rope_apply | 120 | 1.076 | 0.009 |
+| gelu | 62 | 1.067 | 0.017 |
+| linear.text | 4 | 0.550 | 0.138 |
+| norm.layer | 182 | 0.218 | 0.001 |
+| linear.other | 6 | 0.195 | 0.033 |
+| conv.patch | 2 | 0.045 | 0.022 |
+| linear.head | 2 | 0.012 | 0.006 |
+
+FFN 单次从 4.47–4.52 秒降到 0.61–0.62 秒。交叉注意力的 K、V 只快了约 2.1 倍，因为这两次的 M 是 27 和 126，打包开销占比更高。整步现在最大的一块是 `flash_attention`，168.8 秒，占 51.9%。SDPA 内部的 bf16 矩阵乘也会进 `sbgemm_`，所以这一项也会变快；softmax 那一部分不受这个核影响。
