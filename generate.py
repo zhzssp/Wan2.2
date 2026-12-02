@@ -326,16 +326,23 @@ def generate(args):
         logging.info(
             f"offload_model is not specified, set to {args.offload_model}.")
     if world_size > 1:
-        if not torch.cuda.is_available():
-            raise RuntimeError(
-                "Multi-process generation requires CUDA and NCCL. "
-                "Run a single process on this CPU machine.")
-        torch.cuda.set_device(local_rank)
-        dist.init_process_group(
-            backend="nccl",
-            init_method="env://",
-            rank=rank,
-            world_size=world_size)
+        if torch.cuda.is_available():
+            torch.cuda.set_device(local_rank)
+            dist.init_process_group(
+                backend="nccl",
+                init_method="env://",
+                rank=rank,
+                world_size=world_size)
+        else:
+            if args.t5_fsdp or args.dit_fsdp:
+                raise RuntimeError(
+                    "t5_fsdp and dit_fsdp require CUDA. "
+                    "On CPU, set --ulysses_size equal to WORLD_SIZE.")
+            dist.init_process_group(
+                backend="gloo",
+                init_method="env://",
+                rank=rank,
+                world_size=world_size)
     else:
         assert not (
             args.t5_fsdp or args.dit_fsdp

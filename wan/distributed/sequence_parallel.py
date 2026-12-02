@@ -1,8 +1,8 @@
 # Copyright 2024-2025 The Alibaba Wan Team Authors. All rights reserved.
 import torch
-import torch.cuda.amp as amp
 
 from ..modules.model import sinusoidal_embedding_1d
+from ..utils.device import disable_autocast, fp32_autocast
 from .ulysses import distributed_attention
 from .util import gather_forward, get_rank, get_world_size
 
@@ -20,7 +20,7 @@ def pad_freqs(original_tensor, target_len):
     return padded_tensor
 
 
-@torch.amp.autocast('cuda', enabled=False)
+@disable_autocast
 def rope_apply(x, grid_sizes, freqs):
     """
     x:          [B, L, N, C].
@@ -99,7 +99,10 @@ def sp_dit_forward(
     # time embeddings
     if t.dim() == 1:
         t = t.expand(t.size(0), seq_len)
-    with torch.amp.autocast('cuda', dtype=torch.float32):
+    if device.type == "cpu" and self.time_embedding[0].weight.dtype != torch.float32:
+        self.time_embedding.float()
+        self.time_projection.float()
+    with fp32_autocast(device.type):
         bt = t.size(0)
         t = t.flatten()
         e = self.time_embedding(

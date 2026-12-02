@@ -88,14 +88,17 @@ class WanTI2V:
             self.init_on_cpu = False
 
         shard_fn = partial(shard_model, device_id=device_id)
-        # 构造的时候直接放到CPU上
-        self.text_encoder = T5EncoderModel(
-            text_len=config.text_len,
-            dtype=config.t5_dtype,
-            device=torch.device('cpu'),
-            checkpoint_path=os.path.join(checkpoint_dir, config.t5_checkpoint),
-            tokenizer_path=os.path.join(checkpoint_dir, config.t5_tokenizer),
-            shard_fn=shard_fn if t5_fsdp else None)
+        # 非 0 号进程不装 T5。编码只在 rank 0 做，再把两条 embedding 广播出去。
+        if use_sp and rank != 0:
+            self.text_encoder = None
+        else:
+            self.text_encoder = T5EncoderModel(
+                text_len=config.text_len,
+                dtype=config.t5_dtype,
+                device=torch.device('cpu'),
+                checkpoint_path=os.path.join(checkpoint_dir, config.t5_checkpoint),
+                tokenizer_path=os.path.join(checkpoint_dir, config.t5_tokenizer),
+                shard_fn=shard_fn if t5_fsdp else None)
 
         self.vae_stride = config.vae_stride
         self.patch_size = config.patch_size
@@ -138,6 +141,36 @@ class WanTI2V:
         except (OSError, AttributeError):
             pass
         logging.info("Released T5 encoder from CPU memory")
+
+    def _maybe_save_latent(self, latents):
+        path = os.environ.get("WAN_SAVE_LATENT")
+        if not path or self.rank != 0:
+            return
+        tensor = latents[0].detach().to("cpu")
+        torch.save(tensor, path)
+        logging.info("Saved latent to %s shape=%s", path, tuple(tensor.shape))
+
+    def _prompt_contexts(self, input_prompt, n_prompt, offload_model):
+        if self.text_encoder is not None:
+            if not self.t5_cpu:
+                self.text_encoder.model.to(self.device)
+                context = self.text_encoder([input_prompt], self.device)
+                context_null = self.text_encoder([n_prompt], self.device)
+                if offload_model:
+                    self.text_encoder.model.cpu()
+            else:
+                context = self.text_encoder([input_prompt], torch.device('cpu'))
+                context_null = self.text_encoder([n_prompt], torch.device('cpu'))
+                context = [t.to(self.device) for t in context]
+                context_null = [t.to(self.device) for t in context_null]
+            self._release_text_encoder()
+        else:
+            context, context_null = None, None
+        if dist.is_initialized() and self.sp_size > 1:
+            payload = [context, context_null] if self.rank == 0 else [None, None]
+            dist.broadcast_object_list(payload, src=0)
+            context, context_null = payload
+        return context, context_null
 
     def _configure_model(self, model, use_sp, dit_fsdp, shard_fn,
                          convert_model_dtype):
@@ -320,18 +353,8 @@ class WanTI2V:
         seed_g = torch.Generator(device=self.device)
         seed_g.manual_seed(seed)
 
-        if not self.t5_cpu:
-            self.text_encoder.model.to(self.device)
-            context = self.text_encoder([input_prompt], self.device)
-            context_null = self.text_encoder([n_prompt], self.device)
-            if offload_model:
-                self.text_encoder.model.cpu()
-        else:
-            context = self.text_encoder([input_prompt], torch.device('cpu'))
-            context_null = self.text_encoder([n_prompt], torch.device('cpu'))
-            context = [t.to(self.device) for t in context]
-            context_null = [t.to(self.device) for t in context_null]
-        self._release_text_encoder()
+        context, context_null = self._prompt_contexts(
+            input_prompt, n_prompt, offload_model)
         # 用于去噪的初始随机噪声
         noise = [
             torch.randn(
@@ -424,6 +447,7 @@ class WanTI2V:
                 self.model.cpu()
                 synchronize()
                 empty_cache()
+            self._maybe_save_latent(x0)
             if self.rank == 0:
                 videos = self.vae.decode(x0)
 
@@ -523,19 +547,8 @@ class WanTI2V:
         if n_prompt == "":
             n_prompt = self.sample_neg_prompt
 
-        # preprocess
-        if not self.t5_cpu:
-            self.text_encoder.model.to(self.device)
-            context = self.text_encoder([input_prompt], self.device)
-            context_null = self.text_encoder([n_prompt], self.device)
-            if offload_model:
-                self.text_encoder.model.cpu()
-        else:
-            context = self.text_encoder([input_prompt], torch.device('cpu'))
-            context_null = self.text_encoder([n_prompt], torch.device('cpu'))
-            context = [t.to(self.device) for t in context]
-            context_null = [t.to(self.device) for t in context_null]
-        self._release_text_encoder()
+        context, context_null = self._prompt_contexts(
+            input_prompt, n_prompt, offload_model)
 
         z = self.vae.encode([img])
 
@@ -633,6 +646,7 @@ class WanTI2V:
                 synchronize()
                 empty_cache()
 
+            self._maybe_save_latent(x0)
             if self.rank == 0:
                 videos = self.vae.decode(x0)
 

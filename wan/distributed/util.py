@@ -4,10 +4,14 @@ import torch.distributed as dist
 
 
 def init_distributed_group():
-    """r initialize sequence parallel group.
+    """Initialize the sequence-parallel process group.
+
+    CUDA jobs use NCCL. CPU jobs on one node use gloo. generate.py normally
+    initializes the group first; this remains for callers that have not.
     """
     if not dist.is_initialized():
-        dist.init_process_group(backend='nccl')
+        backend = "nccl" if torch.cuda.is_available() else "gloo"
+        dist.init_process_group(backend=backend)
 
 
 def get_rank():
