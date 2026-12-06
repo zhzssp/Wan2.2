@@ -36,6 +36,8 @@ torch.cuda.set_device(local_rank)
 dist.init_process_group(backend="nccl", init_method="env://")
 ```
 
+上面是有 CUDA 时的路径。没有 CUDA 时 `generate.py` 用 gloo 建同一份默认进程组，并拒绝 `--dit_fsdp` 和 `--t5_fsdp`。切序列的函数没有改，见 [TI2V-5B 在鲲鹏 CPU 上启用 Ulysses](ti2v_5b_cpu_ulysses.md)。
+
 此后 FSDP 和 Ulysses 都使用这份默认进程组。代码里没有 `dist.new_group`，因此做不到「FSDP 一组、Ulysses 另一组」。`--ulysses_size > 1` 时还有一条断言：`ulysses_size == world_size`。8 卡官方命令就是两者都铺满全部 8 个 rank。
 
 进程组建好之后还有三处与并行配套的 rank 间约定，它们本身不切张量：

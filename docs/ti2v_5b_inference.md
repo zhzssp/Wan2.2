@@ -56,7 +56,7 @@ TI2V-5B 在本仓库中是一条 **单进程/一组进程 + 单次请求** 的�
 | `wan/distributed/util.py` | 进程组与 all-to-all |
 | `wan/utils/prompt_extend.py`、`wan/utils/system_prompt.py` | `--use_prompt_extend` 才在采样前改写正向 prompt。见 [TI2V-5B 的 Prompt 改写](ti2v_prompt_alignment.md) |
 
-这些文件在单卡最小路径上不会被调用。多卡时它们不改变第 5 节的采样循环：FSDP 在 `WanTI2V` 构造时按 block 切参数，Ulysses 在进循环前替换 DiT 的 `forward` 和每层自注意力。`--ulysses_size` 必须等于 `WORLD_SIZE`，且 `num_heads = 24` 必须能被卡数整除。这是 GPU 多卡策略，与 ARM 众核上要新做的线程并行是两件事。用法见 [TI2V-5B 推理侧并行方式](ti2v_5b_parallelism.md)，8 卡这条线见第 7 节。
+这些文件在单卡最小路径上不会被调用。多卡时它们不改变第 5 节的采样循环：FSDP 在 `WanTI2V` 构造时按 block 切参数，Ulysses 在进循环前替换 DiT 的 `forward` 和每层自注意力。`--ulysses_size` 必须等于 `WORLD_SIZE`，且 `num_heads = 24` 必须能被进程数整除。CUDA 上进程组是 NCCL。鲲鹏 CPU 上复用同一套 Ulysses，进程组改成 gloo，见 [TI2V-5B 在鲲鹏 CPU 上启用 Ulysses](ti2v_5b_cpu_ulysses.md)。单个进程内部的 OpenMP 仍然只管本进程的算子。用法见 [TI2V-5B 推理侧并行方式](ti2v_5b_parallelism.md)，8 卡这条线见第 7 节。
 
 ### 2.3 不属于 TI2V-5B 的代码
 
