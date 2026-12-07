@@ -2,7 +2,7 @@
 
 这次把 GPU 多卡上已经在用的一维 Ulysses 接到深超的 CPU 进程上。切序列的函数没有重写。改的是进程组、两处写死的 CUDA autocast，以及 T5 只在 rank 0 上加载。
 
-GPU 侧的切分方式见 [TI2V-5B 推理侧并行方式](ti2v_5b_parallelism.md)。论文里的外层 RingAttention 本仓库没有，这次也不补。
+GPU 侧的切分方式见 [TI2V-5B 推理侧并行方式](ti2v_5b_parallelism.md)。论文里的外层 RingAttention 本仓库没有，这次也不补。SGLang_920F 上按同一套切分接到鲲鹏 CPU 的设计见 [SGLang_920F 在深超上的 Ulysses](sglang_920f_cpu_ulysses.md)。
 
 ## 为什么改 Ulysses
 
