@@ -61,7 +61,35 @@ for name in sorted(os.listdir(base)):
 
 world = int(os.environ.get("ULYSSES_WORLD", "8"))
 rows = []
-if unconfined:
+layout_req = os.environ.get("ULYSSES_LAYOUT", "").strip()
+if layout_req == "die":
+    # First `world` compute NUMAs, numeric order. World 4 is DIE 0 (NUMA 0-3).
+    # The last core of each 38-core NUMA is reserved for the OS.
+    compute = []
+    for node_id, present, _full in nodes:
+        usable = [cpu for cpu in present if cpu % 38 != 37]
+        if len(present) >= 8 and usable:
+            compute.append((node_id, usable))
+    compute.sort(key=lambda item: item[0])
+    if len(compute) < world:
+        raise SystemExit(
+            f"ULYSSES_LAYOUT=die needs {world} compute NUMAs, found {len(compute)}")
+    raw = os.environ.get("ULYSSES_CPUS", "").strip()
+    if not raw.isdigit():
+        raise SystemExit("ULYSSES_LAYOUT=die requires ULYSSES_CPUS")
+    requested = int(raw)
+    if requested < world:
+        raise SystemExit(f"ULYSSES_CPUS={requested} is below {world}")
+    base_n, extra = divmod(requested, world)
+    chosen = []
+    for rank, (node_id, cpus) in enumerate(compute[:world]):
+        threads = min(base_n + (1 if rank < extra else 0), len(cpus))
+        if threads < 1:
+            raise SystemExit(f"NUMA {node_id} has no usable cpu")
+        rows.append((threads, str(node_id), ",".join(str(cpu) for cpu in cpus)))
+        chosen.append(str(node_id))
+    layout = "die nodes=" + ",".join(chosen)
+elif unconfined:
     raw = os.environ.get("ULYSSES_CPUS", "").strip()
     if not raw.isdigit():
         raise SystemExit(
@@ -131,23 +159,23 @@ for rank in $(seq 0 $((WORLD_SIZE - 1))); do
   cpus="${rest#* }"
   echo "LAUNCH rank=${rank} threads=${threads} membind=${mem}"
   log="${ULYSSES_LOG_PREFIX:-outputs/ulysses_f5_s1}_rank${rank}.log"
+  # DIE placement keeps the numactl mask on the main thread. OMP_PROC_BIND
+  # would shrink that mask to one core before the GEMM binder reads it.
+  cmd=(
+    env "RANK=${rank}" "LOCAL_RANK=${rank}" "WORLD_SIZE=${WORLD_SIZE}"
+    "MASTER_ADDR=${MASTER_ADDR}" "MASTER_PORT=${MASTER_PORT}"
+    "OMP_NUM_THREADS=${threads}"
+  )
+  if [[ "${PLACEMENT[0]}" != *"layout=die"* ]]; then
+    cmd+=(OMP_PROC_BIND=close OMP_PLACES=cores)
+  fi
+  cmd+=(bash scripts/ti2v_5b_cpu_py311.sh)
   if [[ "${mem}" == "-" ]]; then
-    env RANK="${rank}" LOCAL_RANK="${rank}" WORLD_SIZE="${WORLD_SIZE}" \
-      MASTER_ADDR="${MASTER_ADDR}" MASTER_PORT="${MASTER_PORT}" \
-      OMP_NUM_THREADS="${threads}" \
-      bash scripts/ti2v_5b_cpu_py311.sh >"${log}" 2>&1 &
+    "${cmd[@]}" >"${log}" 2>&1 &
   elif [[ -n "${mem}" ]]; then
-    numactl --physcpubind="${cpus}" --membind="${mem}" \
-      env RANK="${rank}" LOCAL_RANK="${rank}" WORLD_SIZE="${WORLD_SIZE}" \
-      MASTER_ADDR="${MASTER_ADDR}" MASTER_PORT="${MASTER_PORT}" \
-      OMP_NUM_THREADS="${threads}" OMP_PROC_BIND=close OMP_PLACES=cores \
-      bash scripts/ti2v_5b_cpu_py311.sh >"${log}" 2>&1 &
+    numactl --physcpubind="${cpus}" --membind="${mem}" "${cmd[@]}" >"${log}" 2>&1 &
   else
-    numactl --physcpubind="${cpus}" \
-      env RANK="${rank}" LOCAL_RANK="${rank}" WORLD_SIZE="${WORLD_SIZE}" \
-      MASTER_ADDR="${MASTER_ADDR}" MASTER_PORT="${MASTER_PORT}" \
-      OMP_NUM_THREADS="${threads}" OMP_PROC_BIND=close OMP_PLACES=cores \
-      bash scripts/ti2v_5b_cpu_py311.sh >"${log}" 2>&1 &
+    numactl --physcpubind="${cpus}" "${cmd[@]}" >"${log}" 2>&1 &
   fi
   pids+=("$!")
 done
