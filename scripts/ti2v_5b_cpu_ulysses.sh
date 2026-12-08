@@ -82,13 +82,19 @@ if layout_req == "die":
         raise SystemExit(f"ULYSSES_CPUS={requested} is below {world}")
     base_n, extra = divmod(requested, world)
     chosen = []
+    # One compute NUMA has about 32 GiB. Each rank loads a full T5, DiT and
+    # VAE, about 34 GiB, so binding memory to that one NUMA is killed.
+    # Four copies fit in the eight NUMAs of this socket, and stay off the
+    # other socket. CPUs stay on the first DIE.
+    socket_nodes = [str(node_id) for node_id, _cpus in compute[:min(8, len(compute))]]
+    mem_nodes = ",".join(socket_nodes)
     for rank, (node_id, cpus) in enumerate(compute[:world]):
         threads = min(base_n + (1 if rank < extra else 0), len(cpus))
         if threads < 1:
             raise SystemExit(f"NUMA {node_id} has no usable cpu")
-        rows.append((threads, str(node_id), ",".join(str(cpu) for cpu in cpus)))
+        rows.append((threads, mem_nodes, ",".join(str(cpu) for cpu in cpus)))
         chosen.append(str(node_id))
-    layout = "die nodes=" + ",".join(chosen)
+    layout = "die nodes=" + ",".join(chosen) + " mem=" + mem_nodes
 elif unconfined:
     raw = os.environ.get("ULYSSES_CPUS", "").strip()
     if not raw.isdigit():
@@ -172,6 +178,8 @@ for rank in $(seq 0 $((WORLD_SIZE - 1))); do
   cmd+=(bash scripts/ti2v_5b_cpu_py311.sh)
   if [[ "${mem}" == "-" ]]; then
     "${cmd[@]}" >"${log}" 2>&1 &
+  elif [[ "${PLACEMENT[0]}" == *"layout=die"* ]]; then
+    numactl --physcpubind="${cpus}" --interleave="${mem}" "${cmd[@]}" >"${log}" 2>&1 &
   elif [[ -n "${mem}" ]]; then
     numactl --physcpubind="${cpus}" --membind="${mem}" "${cmd[@]}" >"${log}" 2>&1 &
   else
