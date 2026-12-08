@@ -22,8 +22,9 @@ if [[ "${WORLD_SIZE:-1}" -gt 1 ]]; then
   SP_ARGS+=(--ulysses_size "${WORLD_SIZE}")
 fi
 
+ENTRY="${WAN_ENTRY:-scripts/ti2v_py311_generate.py}"
 CMD=(
-  python scripts/ti2v_py311_generate.py
+  python "${ENTRY}"
   --task ti2v-5B
   --size 1280*704
   --ckpt_dir /home/share/sibowen/zhenghao/Wan2.2-TI2V-5B

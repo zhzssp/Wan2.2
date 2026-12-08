@@ -130,7 +130,7 @@ for rank in $(seq 0 $((WORLD_SIZE - 1))); do
   mem="${rest%% *}"
   cpus="${rest#* }"
   echo "LAUNCH rank=${rank} threads=${threads} membind=${mem}"
-  log="outputs/ulysses_f5_s1_rank${rank}.log"
+  log="${ULYSSES_LOG_PREFIX:-outputs/ulysses_f5_s1}_rank${rank}.log"
   if [[ "${mem}" == "-" ]]; then
     env RANK="${rank}" LOCAL_RANK="${rank}" WORLD_SIZE="${WORLD_SIZE}" \
       MASTER_ADDR="${MASTER_ADDR}" MASTER_PORT="${MASTER_PORT}" \
