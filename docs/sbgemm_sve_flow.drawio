@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-12-08T08:00:00.000Z" agent="Mozilla/5.0" version="21.0.0" type="device">
+  <diagram id="sbgemm-control" name="一次调用">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2000" pageHeight="2920" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="2" value="sbgemm_ 一次调用的控制流&lt;br&gt;&lt;font style=&quot;font-size:12px&quot;&gt;源码 scripts/sbgemm_sve.c。蓝：入口和按 N 切。绿：按 M 切。紫：两条路径汇合后的微核。红：这次调用不进向量核。黄：分支条件。数字是 37 个线程、上投影 TN 14336×1760×3072。&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8E8E93;fontFamily=Helvetica;fontSize=16;fontStyle=1;align=left;verticalAlign=middle;spacingLeft=12;arcSize=6;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1920" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="10" value="sbgemm_&lt;br&gt;Fortran 入口，.so 只导出这一个符号&lt;br&gt;C = alpha · op(A) · op(B) + beta · C&lt;br&gt;A、B 是 bf16，C / alpha / beta 是 fp32，列主序&lt;br&gt;transa、transb 为 N 不转置，T 或 C 转置" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="400" y="120" width="1200" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="11" value="M&amp;gt;0 且 N&amp;gt;0 且 K&amp;gt;=0 ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontFamily=Helvetica;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="760" y="270" width="480" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="12" value="直接 return&lt;br&gt;不写 C" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1500" y="290" width="420" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="13" value="sve_hardware()&lt;br&gt;且本文件按 SVE+BF16 编译&lt;br&gt;且 svcntb()==64 ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontFamily=Helvetica;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="700" y="460" width="600" height="160" as="geometry"/>
+        </mxCell>
+        <mxCell id="14" value="sbgemm_scalar&lt;br&gt;panel_scalar(行 0..M, 列 0..N, K 0..K)&lt;br&gt;bf16 左移 16 位变成 fp32 再点积&lt;br&gt;store_c：alpha*sum，beta 非 0 再加 beta*C" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1460" y="475" width="480" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="15" value="sbgemm_packed&lt;br&gt;nth = 已经在别的 OpenMP 区域里 ? 1 : omp_get_max_threads()&lt;br&gt;m_vec = M &amp;amp; ~7　　m_feed = min(m_vec/8, nth)&lt;br&gt;n_feed = min(ceil(N/256), nth)　　rows_per = m_vec / nth&lt;br&gt;use_m = m_vec&amp;gt;=8 且 m_feed&amp;gt;n_feed 且 rows_per&amp;gt;=64&lt;br&gt;上投影：m_feed=37 &amp;gt; n_feed=7，rows_per=387，use_m 为真&lt;br&gt;NN 256×3072：m_feed=32 &amp;gt; n_feed=12，但 rows_per=6，use_m 为假" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=6;" vertex="1" parent="1">
+          <mxGeometry x="280" y="670" width="1440" height="200" as="geometry"/>
+        </mxCell>
+        <mxCell id="17" value="use_m ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontFamily=Helvetica;fontSize=16;" vertex="1" parent="1">
+          <mxGeometry x="760" y="920" width="480" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="20" value="sbgemm_parallel_n&lt;br&gt;omp parallel。每个线程 tls：&lt;br&gt;abuf = 8×512 bf16（8 KiB）&lt;br&gt;bbuf = 256×512 bf16（256 KiB）&lt;br&gt;第一次写入在这个线程上，页落在它所在的 NUMA" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1160" width="860" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="21" value="omp for schedule(static)&lt;br&gt;j0 = 0, 256, 512, … 直到 N&lt;br&gt;nc = min(256, N−j0)。一个线程拿走连续的几块列" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1350" width="860" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="22" value="for p0 = 0, 512, … 直到 K&lt;br&gt;kc = min(512, K−p0)，kc_pad 向上补到 4 的倍数&lt;br&gt;beta_panel = (p0==0) ? beta : 1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1500" width="860" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="23" value="pack_b8(bbuf)&lt;br&gt;逐元素打包这 nc 列里完整的 8 列块&lt;br&gt;nblocks = nc&amp;gt;&amp;gt;3。转置、越界、K 补零都在这里" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1660" width="860" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="24" value="i_vec = M &amp;amp; ~7&lt;br&gt;for i0 = 0; i0 &amp;lt; i_vec; i0 += 8　　run_row8&lt;br&gt;余下的行：panel_scalar，同一段 K、同一个 beta_panel" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1810" width="860" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="30" value="sbgemm_parallel_m&lt;br&gt;每个线程只要自己的 abuf&lt;br&gt;omp single 分配共用 bbuf，256×512 bf16&lt;br&gt;分配线程第一次写入，团队在同一 NUMA 时大家都读本地 DDR" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1100" y="1160" width="860" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="31" value="wave_rows = l2_mc(256) × nth = 384 × 37 = 14208&lt;br&gt;for wave0 = 0; wave0 &amp;lt; i_vec; wave0 += wave_rows&lt;br&gt;14336 行分成两波：14208 行，再加 128 行" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1100" y="1340" width="860" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="32" value="这一波里面：for j0 步长 256，再 for p0 步长 512&lt;br&gt;顺序是 波 → 列面板 → K 片段&lt;br&gt;先把这几行在当前 256 列上的 K 全部乘完&lt;br&gt;C 条带留在各核自己的 L2。静态调度，同一个 i0 始终是同一个线程" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1100" y="1500" width="860" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="33" value="omp single：pack_b8_contig(bbuf)&lt;br&gt;transb=N 时，一列上连续的 4 个 K 按 8 字节拷贝&lt;br&gt;一块激活只属于一块列、一段 K，每一波打包一次。两波就是两遍" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1100" y="1690" width="860" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="34" value="omp for schedule(static)&lt;br&gt;i0 从 wave0 到 wave1，步长 8，每个线程 run_row8&lt;br&gt;M 去掉低 3 位后的余行：全体线程再进入一个循环，&lt;br&gt;由 omp single 走 panel_scalar" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="1100" y="1850" width="860" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="40" value="run_row8　　两条路径在这里汇合&lt;br&gt;pack_a8_contig：这 8 行、这一段 K，打进本线程的 abuf&lt;br&gt;transa=T 且 8 行都在界内时，一行上的 4 个 K 按 8 字节拷贝。权重就是这样&lt;br&gt;nblocks 每次取两块：kernel_8x16（8 行 × 16 列）&lt;br&gt;剩下单独一块：kernel_8x8。还不满 8 列：这 8 行 panel_scalar" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="2060" width="1680" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="41" value="kernel_8x16 的一拍，K 前进 4&lt;br&gt;4 次 load_a_broadcast：每个行对 8 个 bf16，svtbl 复制到 4 个 128 位段&lt;br&gt;2 次 svld1：左右两块 B，每块 32 个 bf16&lt;br&gt;8 条 svbfmmla_f32，累加器是 fp32，从 0 加起。这一拍 1024 FLOP&lt;br&gt;KC=512 时循环 128 拍。左块列 0..7 进 a0..a3，右块列 8..15 进 b0..b3" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="2260" width="1680" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="42" value="store_tile：寄存器里 16 个 fp32 落到 tmp[16]，再逐个 store_c&lt;br&gt;第 s 段四个数是 C[i, j+2s]、C[i, j+2s+1]、C[i+1, j+2s]、C[i+1, j+2s+1]&lt;br&gt;列主序，相邻列相距 ldc。alpha 和 beta 只在这一步乘，不进 bfmmla" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="2460" width="1680" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="43" value="K 被切成多段时，beta_panel 把它们接成同一次 GEMM&lt;br&gt;p0=0：写入 alpha·dot(前 512 个 K) + beta·调用前的 C&lt;br&gt;p0=512, 1024, …：写入 alpha·dot(这一段) + 1·当前 C&lt;br&gt;六段加完等于 alpha·完整点积 + beta·调用前的 C。上投影 K=3072，正好 6 段" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="2630" width="1680" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="10" target="11">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e2" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;labelBackgroundColor=#ffffff;exitPerimeter=1;entryPerimeter=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="11" target="12">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-12" as="offset"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e3" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;labelBackgroundColor=#ffffff;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="11" target="13">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="16" y="0" as="offset"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" value="否" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;labelBackgroundColor=#ffffff;exitPerimeter=1;entryPerimeter=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="13" target="14">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-12" as="offset"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e5" value="是" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;labelBackgroundColor=#ffffff;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="13" target="15">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="16" y="0" as="offset"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="15" target="17">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e7" value="否，按 N" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;labelBackgroundColor=#ffffff;exitPerimeter=1;entryPerimeter=1;exitX=0.2;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="17" target="20">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="856" y="1130"/>
+              <mxPoint x="470" y="1130"/>
+            </Array>
+            <mxPoint x="-20" y="-16" as="offset"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e8" value="是，按 M" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;labelBackgroundColor=#ffffff;exitPerimeter=1;entryPerimeter=1;exitX=0.8;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="17" target="30">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1144" y="1130"/>
+              <mxPoint x="1530" y="1130"/>
+            </Array>
+            <mxPoint x="24" y="-16" as="offset"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="20" target="21">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="21" target="22">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="22" target="23">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="23" target="24">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e13" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="30" target="31">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e14" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="31" target="32">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e15" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="32" target="33">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e16" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="33" target="34">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e17" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.1845;entryY=0;" edge="1" parent="1" source="24" target="40">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e18" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.8155;entryY=0;" edge="1" parent="1" source="34" target="40">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e19" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="40" target="41">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e20" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="41" target="42">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e21" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="42" target="43">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="sbgemm-kernel" name="一拍 bfmmla">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="2480" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="2" value="kernel_8x16 的一拍在搬运什么&lt;br&gt;&lt;font style=&quot;font-size:12px&quot;&gt;源码 pack_a8、pack_b8、load_a_broadcast、kernel_8x16、store_tile。这一拍只消耗 K 上的 4 个位置，得到 8 行 × 16 列的一部分点积。下面按 nn.Linear 的转置来写：transa=T，transb=N。&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#8E8E93;fontFamily=Helvetica;fontSize=16;fontStyle=1;align=left;verticalAlign=middle;spacingLeft=12;arcSize=6;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1720" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="10" value="源矩阵，列主序&lt;br&gt;A 已转置：逻辑元素 (行 i, K 下标 p) 在 a[p + i·lda]，同一行的 K 连续，lda &amp;gt;= K&lt;br&gt;B 不转置：逻辑元素 (p, 列 j) 在 b[p + j·ldb]，同一列的 K 连续，ldb &amp;gt;= K&lt;br&gt;这一拍只碰 8 行 × 4 个 K，以及 16 列 × 4 个 K" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="130" width="1480" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="11" value="pack_a8 写出一个行对的 8 个 bf16&lt;br&gt;[第 0 行 k0, k1, k2, k3 | 第 1 行 k0, k1, k2, k3]&lt;br&gt;8 行是 4 个行对。内存上先放行对 0 的全部 K 步，再放行对 1、2、3&lt;br&gt;下标 (r·steps + step)·8　　steps = kc_pad / 4" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="290" width="1480" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="12" value="pack_b8 写出一个 8 列块的 32 个 bf16，装进一个 512 位寄存器&lt;br&gt;段 0：[列 0 的 k0..k3 | 列 1 的 k0..k3]&lt;br&gt;段 1：[列 2 | 列 3]　　段 2：[列 4 | 列 5]　　段 3：[列 6 | 列 7]&lt;br&gt;下标 (block·steps + step)·32。kernel_8x16 的右块是下一块，指针加上 steps·32" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="460" width="1480" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="13" value="load_a_broadcast&lt;br&gt;svld1 配 SV_VL8，只载入上面那 8 个 bf16&lt;br&gt;svtbl 的下标在四个段里都是 0,1,2,3,4,5,6,7&lt;br&gt;于是 512 位的四个 128 位段里是同一份 2 行 × 4 个 K。节点没有 SME2，不用 svdup_laneq" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="640" width="1480" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="14" value="一条 svbfmmla_f32：四个段各自做 2×4 乘 4×2，互不相加&lt;br&gt;一个段的 4 个 fp32 结果，顺序固定为 [c00, c01, c10, c11]&lt;br&gt;四个段并起来是 2 行 × 8 列，64 次乘加，128 FLOP&lt;br&gt;累加器是 fp32。bf16 的乘积在 fp32 里是精确的，误差只来自后面的加法顺序" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="810" width="1480" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="15" value="四个行对乘同一份 B → kernel_8x8 的 8×8&lt;br&gt;a0 写行 i, i+1　　a1 写行 i+2, i+3&lt;br&gt;a2 写行 i+4, i+5　　a3 写行 i+6, i+7&lt;br&gt;每一拍载入一次 B，广播四次 A，四条 bfmmla" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="990" width="1480" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="16" value="同一份 A 再乘右边 8 列 → kernel_8x16&lt;br&gt;b0、b1v、b2、b3 是右边那 8 列上的四个行对，写出时列号是 j+8&lt;br&gt;一拍：4 次 A 广播 + 2 次 B 加载 + 8 条 bfmmla = 1024 FLOP&lt;br&gt;A 窄条 8×512 bf16 = 8 KiB，两块 B 16×512 bf16 = 16 KiB，一起 24 KiB，放在 32 KiB 的 L1d 里" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="1160" width="1480" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="17" value="这一段 K 的 128 拍都在寄存器里从 0 累加，然后才 store_tile&lt;br&gt;store_c 写的是 alpha·acc；beta 不等于 0 时再加上 beta·C[i + j·ldc]&lt;br&gt;所以 K 的下一段可以把 beta 设成 1，加到已经写好的 fp32 C 上&lt;br&gt;上投影一块 256 列是 16 次 kernel_8x16。最后一块 224 列是 14 次，224 能被 16 整除" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="1340" width="1480" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="18" value="谁留在缓存里&lt;br&gt;按 M 切时，256×512 的 B 面板是 256 KiB，整组核共用，沿这一波的行反复乘&lt;br&gt;每个核自己的 C 不超过 384 行 × 256 列的 fp32，也就是 384 KiB，加上 B 面板是 640 KiB&lt;br&gt;8 行的 A 每换一个列面板就从权重里重打包。每一波、每一块列读一次，上投影 2×7 = 14 次" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontFamily=Helvetica;fontSize=13;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="160" y="1520" width="1480" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="f1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="10" target="11">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="11" target="12">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="12" target="13">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="13" target="14">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="14" target="15">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="15" target="16">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="16" target="17">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="f8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;fontFamily=Helvetica;fontSize=12;exitPerimeter=1;entryPerimeter=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="17" target="18">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
