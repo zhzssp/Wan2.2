@@ -142,6 +142,16 @@ class WanTI2V:
             pass
         logging.info("Released T5 encoder from CPU memory")
 
+    def _decode_video(self, latents):
+        """Decode on rank 0, or on every rank when the height split is on."""
+        hsplit = (
+            os.environ.get("WAN_VAE_HSPLIT") == "1"
+            and dist.is_initialized()
+            and dist.get_world_size() > 1)
+        if hsplit or self.rank == 0:
+            return self.vae.decode(latents)
+        return None
+
     def _maybe_save_latent(self, latents):
         path = os.environ.get("WAN_SAVE_LATENT")
         if not path or self.rank != 0:
@@ -448,8 +458,7 @@ class WanTI2V:
                 synchronize()
                 empty_cache()
             self._maybe_save_latent(x0)
-            if self.rank == 0:
-                videos = self.vae.decode(x0)
+            videos = self._decode_video(x0)
 
         del noise, latents
         del sample_scheduler
@@ -647,8 +656,7 @@ class WanTI2V:
                 empty_cache()
 
             self._maybe_save_latent(x0)
-            if self.rank == 0:
-                videos = self.vae.decode(x0)
+            videos = self._decode_video(x0)
 
         del noise, latent, x0
         del sample_scheduler

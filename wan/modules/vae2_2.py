@@ -7,6 +7,15 @@ import torch.nn.functional as F
 from einops import rearrange
 
 from ..utils.device import as_device
+from .vae_dist import (
+    conv3d_as_conv2d,
+    enter_decode_split,
+    fold_enabled,
+    halo_exchange,
+    hsplit_enabled,
+    install_conv2d_height_split,
+    leave_decode_split,
+)
 
 __all__ = [
     "Wan2_2_VAE",
@@ -38,8 +47,19 @@ class CausalConv3d(nn.Conv3d):
             cache_x = cache_x.to(x.device)
             x = torch.cat([cache_x, x], dim=2)
             padding[4] -= cache_x.shape[2]
-        x = F.pad(x, padding)
-
+        kernel_h = self.kernel_size[1]
+        use_halo = (
+            hsplit_enabled() and kernel_h > 1
+            and padding[2] == kernel_h // 2 and padding[3] == kernel_h // 2)
+        if use_halo:
+            x = F.pad(x, (padding[0], padding[1], 0, 0, padding[4], padding[5]))
+            x = halo_exchange(x, kernel_h // 2)
+        else:
+            x = F.pad(x, padding)
+        if fold_enabled():
+            folded = conv3d_as_conv2d(self, x)
+            if folded is not None:
+                return folded
         return super().forward(x)
 
 
@@ -256,6 +276,14 @@ class AttentionBlock(nn.Module):
     def forward(self, x):
         identity = x
         b, c, t, h, w = x.size()
+        if hsplit_enabled():
+            import torch.distributed as dist
+            rank = dist.get_rank()
+            world = dist.get_world_size()
+            parts = [torch.empty_like(x) for _ in range(world)]
+            dist.all_gather(parts, x.contiguous())
+            x = torch.cat(parts, dim=3)
+            b, c, t, h, w = x.size()
         x = rearrange(x, "b c t h w -> (b t) c h w")
         x = self.norm(x)
         # compute query, key, value
@@ -275,6 +303,9 @@ class AttentionBlock(nn.Module):
         # output
         x = self.proj(x)
         x = rearrange(x, "(b t) c h w-> b c t h w", t=t)
+        if hsplit_enabled():
+            local_h = identity.shape[3]
+            x = x[:, :, :, rank * local_h:(rank + 1) * local_h]
         return x + identity
 
 
@@ -811,6 +842,13 @@ class WanVAE_(nn.Module):
         return mu
 
     def decode(self, z, scale):
+        token = enter_decode_split()
+        try:
+            return self._decode(z, scale)
+        finally:
+            leave_decode_split(token)
+
+    def _decode(self, z, scale):
         self.clear_cache()
         if isinstance(scale[0], torch.Tensor):
             z = z / scale[1].view(1, self.z_dim, 1, 1, 1) + scale[0].view(
@@ -819,6 +857,26 @@ class WanVAE_(nn.Module):
             z = z / scale[1] + scale[0]
         iter_ = z.shape[2]
         x = self.conv2(z)
+        gather_height = None
+        if hsplit_enabled():
+            import torch.distributed as dist
+            world = dist.get_world_size()
+            rank = dist.get_rank()
+            height = x.shape[-2]
+            if height % world != 0:
+                raise RuntimeError(
+                    f"VAE height {height} is not divisible by world {world}")
+            local = height // world
+            gather_height = height
+            x = x[..., rank * local:(rank + 1) * local, :].contiguous()
+            if rank == 0:
+                print(
+                    f"VAE_OPT fold={int(fold_enabled())} hsplit=1 "
+                    f"world={world} local_h={local}",
+                    flush=True)
+        elif fold_enabled() and not getattr(self, "_fold_logged", False):
+            print("VAE_OPT fold=1 hsplit=0", flush=True)
+            self._fold_logged = True
         for i in range(iter_):
             self._conv_idx = [0]
             if i == 0:
@@ -836,6 +894,16 @@ class WanVAE_(nn.Module):
                 )
                 out = torch.cat([out, out_], 2)
         out = unpatchify(out, patch_size=2)
+        if gather_height is not None:
+            import torch.distributed as dist
+            world = dist.get_world_size()
+            parts = [torch.empty_like(out) for _ in range(world)]
+            dist.all_gather(parts, out.contiguous())
+            out = torch.cat(parts, dim=-2)
+            if out.shape[-2] != parts[0].shape[-2] * world:
+                raise RuntimeError(
+                    f"gathered height {out.shape[-2]} != "
+                    f"{parts[0].shape[-2] * world}")
         self.clear_cache()
         return out
 
@@ -1051,3 +1119,6 @@ class Wan2_2_VAE:
         except TypeError as e:
             logging.info(e)
             return None
+
+
+install_conv2d_height_split()
