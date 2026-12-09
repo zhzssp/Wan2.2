@@ -1,8 +1,9 @@
 """TI2V-5B Ulysses end-to-end run with packed bf16 GEMM and flash attention.
 
-Replaces the 240 attention Q/K/V/O projections and Wan's CPU SDPA path, then
-executes generate.py. FFN, text, time, and the VAE stay on their existing
-kernels. Rank 0 writes the mp4; every rank prints stage and operator times.
+Replaces the 240 attention projections and the 60 FFN linears with packed
+bf16 GEMM, and Wan's CPU SDPA path with flash attention. Text, time, and the
+VAE stay on their existing kernels. Rank 0 writes the mp4; every rank prints
+stage and operator times.
 """
 import ctypes
 import os
@@ -285,16 +286,11 @@ def _install_flash(lib):
     attention.flash_attention = flash_attention
 
 
-def _bind_attention(model, lib):
+def _bind_linears(model, lib, predicate, expected, label):
     bound = 0
     first = None
     for name, module in model.named_modules():
-        if not isinstance(module, torch.nn.Linear):
-            continue
-        leaf = name.rsplit(".", 1)[-1]
-        if leaf not in ("q", "k", "v", "o"):
-            continue
-        if "self_attn" not in name and "cross_attn" not in name:
+        if not isinstance(module, torch.nn.Linear) or not predicate(name):
             continue
         runner = _KutaccLinear(lib, module.weight)
 
@@ -308,18 +304,31 @@ def _bind_attention(model, lib):
     if first is not None:
         name, runner = first
         print(
-            f"KUTACC_BIND {name} N={runner.n} K={runner.k} "
+            f"KUTACC_BIND {label} {name} N={runner.n} K={runner.k} "
             f"tile_n={runner.tile_n} tile_k={runner.tile_k} blocks_k={runner.blocks_k}",
             flush=True,
         )
-    print(f"KUTACC_ATTN_LINEAR {bound}", flush=True)
-    if bound != 240:
+    print(f"KUTACC_{label} {bound}", flush=True)
+    if bound != expected:
         names = [
             name for name, module in model.named_modules()
             if isinstance(module, torch.nn.Linear)
         ]
         print("LINEAR_NAMES " + ",".join(names), flush=True)
-        raise RuntimeError(f"expected 240 attention projections, bound {bound}")
+        raise RuntimeError(f"expected {expected} {label} linears, bound {bound}")
+
+
+def _bind_attention(model, lib):
+    def is_attn(name):
+        leaf = name.rsplit(".", 1)[-1]
+        return leaf in ("q", "k", "v", "o") and (
+            "self_attn" in name or "cross_attn" in name)
+
+    def is_ffn(name):
+        return name.endswith(".ffn.0") or name.endswith(".ffn.2")
+
+    _bind_linears(model, lib, is_attn, 240, "ATTN_LINEAR")
+    _bind_linears(model, lib, is_ffn, 60, "FFN_LINEAR")
 
 
 def _op_name(qualname, module):
