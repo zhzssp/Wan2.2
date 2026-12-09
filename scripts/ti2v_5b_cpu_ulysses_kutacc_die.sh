@@ -7,6 +7,10 @@ mkdir -p outputs
 
 export ULYSSES_LAYOUT=die
 export ULYSSES_WORLD=4
+# Height split matched the single-rank decode to 5.5e-6. Folding conv3d
+# into conv2d was only about 5% and is left off.
+export WAN_VAE_HSPLIT=1
+export WAN_VAE_FOLD=0
 export ULYSSES_CPUS="${ULYSSES_CPUS:-128}"
 export MASTER_PORT="${MASTER_PORT:-29871}"
 export SAVE_FILE="${SAVE_FILE:-/home/share/sibowen/zhenghao/Wan2.2/outputs/ti2v5b_cpu_f5_s1_ulysses4_kutacc_die.mp4}"
